@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#f3ead7">
+<title>山海小肆 · 国风二合小游戏</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; overflow:hidden; }
+  body {
+    background: radial-gradient(circle at 50% 0%, #f7f0e0 0%, #e9dfc9 55%, #ddd0b6 100%);
+    font-family:"Songti SC","STSong","SimSun",serif;
+    display:flex; align-items:center; justify-content:center;
+    color:#5a4a34; user-select:none; -webkit-user-select:none;
+  }
+  body::before{
+    content:""; position:fixed; inset:0; pointer-events:none; opacity:.35;
+    background-image:radial-gradient(rgba(120,100,70,.10) .6px, transparent .6px);
+    background-size:5px 5px;
+  }
+  #stage{
+    position:relative; border-radius:26px; overflow:hidden;
+    box-shadow:0 24px 70px rgba(70,55,35,.28), 0 2px 0 rgba(255,255,255,.7) inset,
+               0 0 0 1px rgba(255,255,255,.65), 0 0 0 7px rgba(255,250,238,.45);
+    touch-action:none; background:#f6efe0;
+  }
+  canvas{ display:block; width:100%; height:100%; touch-action:none; }
+  #hint{
+    position:fixed; bottom:14px; left:0; right:0; text-align:center;
+    font-size:12px; letter-spacing:2px; color:rgba(90,74,52,.55); pointer-events:none;
+  }
+  @media (max-width:520px){
+    #stage{ border-radius:0; box-shadow:none; }
+    #hint{ display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="hint">山海小肆 · 取物 · 合成 · 待客　|　小米澎湃 OS 小游戏（快游戏联盟标准）</div>
+<script src="game.js"></script>
+<script>
+(function(){
+  'use strict';
+  var W = ShanhaiGame.DESIGN.width, H = ShanhaiGame.DESIGN.height;
+  var cv = document.getElementById('cv'), stage = document.getElementById('stage');
+
+  /* ---------- 尺寸：按可用空间等比缩放，保持设计分辨率 ---------- */
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  function layout(){
+    var mobile = window.innerWidth <= 520;
+    var availH = mobile ? window.innerHeight : Math.min(window.innerHeight * .92, 900);
+    var availW = mobile ? window.innerWidth : Math.min(window.innerWidth * .92, 900);
+    var scale = Math.min(availW / W, availH / H);
+    if (mobile) scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+    stage.style.width  = (W * scale) + 'px';
+    stage.style.height = (H * scale) + 'px';
+    cv.width  = Math.round(W * scale * dpr);
+    cv.height = Math.round(H * scale * dpr);
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0); // 绘制坐标恒为设计分辨率
+    return ctx;
+  }
+  var ctx = layout();
+  var gen = 0;
+  window.addEventListener('resize', function(){ ctx = layout(); boot(); });
+
+  /* ---------- WebAudio 合成音效（无外部资源） ---------- */
+  var AC = null, seq = 0;
+  function ac(){
+    if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){ return null; } }
+    if (AC.state === 'suspended') AC.resume();
+    return AC;
+  }
+  function tone(freq, dur, type, vol, delay, slide){
+    var a = ac(); if (!a) return;
+    var t0 = a.currentTime + (delay || 0);
+    var o = a.createOscillator(), g = a.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t0);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(60, slide), t0 + dur);
+    g.gain.setValueAtTime(.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol || .10, t0 + .012);
+    g.gain.exponentialRampToValueAtTime(.0001, t0 + dur);
+    o.connect(g); g.connect(a.destination); o.start(t0); o.stop(t0 + dur + .02);
+  }
+  var scaleNotes = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
+  function sfx(name){
+    if (game && !game.isSoundOn()) return;
+    switch(name){
+      case 'tap':     tone(660, .07, 'sine', .05); break;
+      case 'move':    tone(420, .09, 'triangle', .05, 0, 520); break;
+      case 'draw':    tone(520, .10, 'sine', .07, 0, 760); tone(780, .09, 'sine', .04, .06); break;
+      case 'merge':   var n = scaleNotes[seq++ % scaleNotes.length];
+                      tone(n, .16, 'sine', .09); tone(n*1.5, .14, 'sine', .04, .05); break;
+      case 'deliver': [523.25,659.25,783.99,1046.5].forEach(function(f,i){ tone(f, .28, 'sine', .07, i*.07); }); break;
+      case 'achv':    [659.25,880,1046.5].forEach(function(f,i){ tone(f, .3, 'triangle', .07, i*.11); }); break;
+      case 'start':   tone(440,.14,'sine',.06); tone(660,.22,'sine',.06,.12); break;
+      case 'shuffle': for(var i=0;i<5;i++) tone(300+i*70, .07, 'triangle', .04, i*.035); break;
+      case 'error':   tone(190, .16, 'sawtooth', .045, 0, 140); break;
+    }
+  }
+  function vibrate(ms){ if (navigator.vibrate) try { navigator.vibrate(ms); } catch(e){} }
+  var storage = {
+    get:function(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+    set:function(k,v){ try { localStorage.setItem(k,v); } catch(e){} }
+  };
+
+  /* ---------- 启动 ---------- */
+  var game = null, last = 0;
+  function boot(){
+    var my = ++gen;
+    game = ShanhaiGame.createGame({ ctx: ctx, sfx: sfx, storage: storage, vibrate: vibrate });
+    window.__game = game;
+    last = performance.now();
+    requestAnimationFrame(function(now){ loop(now, my); });
+  }
+  function loop(now, my){
+    if (my !== gen) return;              // resize 后旧循环自动退出
+    var dt = (now - last) / 1000; last = now;
+    if (game) { game.tick(dt); game.render(); }
+    requestAnimationFrame(function(n){ loop(n, my); });
+  }
+  boot();
+
+  /* ---------- 输入（Pointer Events 统一鼠标/触摸） ---------- */
+  function pos(e){
+    var r = cv.getBoundingClientRect();
+    return { x:(e.clientX - r.left) / r.width * W, y:(e.clientY - r.top) / r.height * H };
+  }
+  cv.addEventListener('pointerdown', function(e){
+    e.preventDefault(); ac();
+    try { cv.setPointerCapture(e.pointerId); } catch(err){}
+    var p = pos(e); if (game) game.pointer(p.x, p.y, 'down');
+  });
+  cv.addEventListener('pointermove', function(e){
+    if (!game) return;
+    var p = pos(e); game.pointer(p.x, p.y, 'move');
+  });
+  cv.addEventListener('pointerup', function(e){
+    e.preventDefault();
+    var p = pos(e); if (game) game.pointer(p.x, p.y, 'up');
+  });
+  cv.addEventListener('pointercancel', function(e){
+    var p = pos(e); if (game) game.pointer(p.x, p.y, 'up');
+  });
+  document.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+})();
+</script>
+</body>
+</html>
